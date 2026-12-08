@@ -1,3 +1,7 @@
+server:
+  # Solo en la red interna de compose: lo consulta el BFF para el registro de mensajes.
+  port: 8088
+
 spring:
   application:
     name: ms-barriodigital-notify
@@ -25,6 +29,12 @@ spring:
       mail.smtp.starttls.enable: true
 
 barriodigital:
+  security:
+    issuer-uri: ${AAD_ISSUER_URI:https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0}
+    audiences:
+      - ${AAD_API_CLIENT_ID:00000000-0000-0000-0000-000000000000}
+      - api://${AAD_API_CLIENT_ID:00000000-0000-0000-0000-000000000000}
+    required-scope: ${AAD_REQUIRED_SCOPE:access_as_user}
   mail:
     from: ${MAIL_FROM:no-reply@barriodigital.cl}
   rabbitmq:

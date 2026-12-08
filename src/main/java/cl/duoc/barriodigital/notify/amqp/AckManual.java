@@ -1,8 +1,10 @@
 package cl.duoc.barriodigital.notify.amqp;
 
 import com.rabbitmq.client.Channel;
+import cl.duoc.barriodigital.notify.registro.Registro;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -32,10 +34,19 @@ public class AckManual {
     private final ProcessedEventsGuard guard;
     private final int maxIntentos;
 
+    private final Registro registro;
+
+    @Autowired
     public AckManual(ProcessedEventsGuard guard,
-                     @Value("${barriodigital.rabbitmq.max-intentos:3}") int maxIntentos) {
+                     @Value("${barriodigital.rabbitmq.max-intentos:3}") int maxIntentos,
+                     Registro registro) {
+        this.registro = registro;
         this.guard = guard;
         this.maxIntentos = maxIntentos;
+    }
+
+    public AckManual(ProcessedEventsGuard guard, int maxIntentos) {
+        this(guard, maxIntentos, new Registro());
     }
 
     /** Falla como no recuperable si falta algun campo obligatorio del payload. */
@@ -63,25 +74,29 @@ public class AckManual {
         String eventId = cmd.eventId();
         if (eventId == null) {
             log.error("NACK->DLQ cola={} eventId=null motivo=comando sin eventId", cola);
+            registro.anotar(cmd, cola, "DLQ", "comando sin eventId", 1);
             channel.basicNack(tag, false, false);
             return;
         }
         if (!guard.esNuevo(eventId)) {
             log.info("{} duplicado, se ignora (eventId={})", cmd.type(), eventId);
+            registro.anotar(cmd, cola, "DUPLICADO", "ya se habia procesado", 1);
             channel.basicAck(tag, false);
             return;
         }
+        int intento = (entregas == null ? 0 : entregas.intValue()) + 1;
         try {
             simularFallaSiSePide(cmd);
             accion.run();
         } catch (ComandoNoRecuperableException e) {
             log.error("NACK->DLQ cola={} eventId={} motivo={}", cola, eventId, e.getMessage());
             guard.liberar(eventId); // si se reenvia desde la DLQ tiene que procesarse, no darse por duplicado
+            registro.anotar(cmd, cola, "DLQ", e.getMessage(), intento);
             channel.basicNack(tag, false, false);
             return;
         } catch (RuntimeException e) {
-            int intento = (entregas == null ? 0 : entregas.intValue()) + 1;
             guard.liberar(eventId); // ni el reintento ni un reenvio desde la DLQ son duplicados
+            registro.anotar(cmd, cola, intento >= maxIntentos ? "DLQ" : "REINTENTO", e.getMessage(), intento);
             if (intento >= maxIntentos) {
                 log.error("NACK->DLQ cola={} eventId={} motivo=reintentos agotados ({}/{}): {}",
                         cola, eventId, intento, maxIntentos, e.toString());
@@ -93,6 +108,7 @@ public class AckManual {
             }
             return;
         }
+        registro.anotar(cmd, cola, "PROCESADO", null, intento);
         channel.basicAck(tag, false);
     }
 }
