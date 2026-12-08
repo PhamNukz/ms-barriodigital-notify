@@ -76,16 +76,17 @@ public class AckManual {
             accion.run();
         } catch (ComandoNoRecuperableException e) {
             log.error("NACK->DLQ cola={} eventId={} motivo={}", cola, eventId, e.getMessage());
+            guard.liberar(eventId); // si se reenvia desde la DLQ tiene que procesarse, no darse por duplicado
             channel.basicNack(tag, false, false);
             return;
         } catch (RuntimeException e) {
             int intento = (entregas == null ? 0 : entregas.intValue()) + 1;
+            guard.liberar(eventId); // ni el reintento ni un reenvio desde la DLQ son duplicados
             if (intento >= maxIntentos) {
                 log.error("NACK->DLQ cola={} eventId={} motivo=reintentos agotados ({}/{}): {}",
                         cola, eventId, intento, maxIntentos, e.toString());
                 channel.basicNack(tag, false, false);
             } else {
-                guard.liberar(eventId); // el reintento no debe tomarse por duplicado
                 log.error("NACK->requeue cola={} eventId={} motivo=error recuperable, intento {}/{}: {}",
                         cola, eventId, intento, maxIntentos, e.toString());
                 channel.basicNack(tag, false, true);
